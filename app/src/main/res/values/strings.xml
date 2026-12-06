@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Magic Buckets Data Field</string>
+    <string name="buckets_name">Magic Buckets</string>
+    <string name="buckets_description">Today\'s Xert Low, High and Peak targets, filling as you ride</string>
+</resources>

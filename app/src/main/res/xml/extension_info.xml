@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ExtensionInfo
+    displayName="@string/app_name"
+    icon="@drawable/ic_buckets"
+    id="magic-buckets"
+    scansDevices="false">
+    <DataType
+        description="@string/buckets_description"
+        displayName="@string/buckets_name"
+        graphical="true"
+        icon="@drawable/ic_buckets"
+        typeId="buckets" />
+</ExtensionInfo>

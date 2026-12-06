@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three bars filling to different heights. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#40D078" android:pathData="M3,10h5v11h-5z" />
+    <path android:fillColor="#F06020" android:pathData="M9.5,6h5v15h-5z" />
+    <path android:fillColor="#9020A0" android:pathData="M16,14h5v7h-5z" />
+</vector>

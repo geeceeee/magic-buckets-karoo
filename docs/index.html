@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Magic Buckets Data Field</title>
+<style>
+  body{margin:0 auto;max-width:640px;padding:24px 16px 48px;background:#000;color:#fff;font:17px/1.5 -apple-system,system-ui,Roboto,sans-serif}
+  h1{font-size:28px;margin:0 0 8px}
+  h2{font-size:19px;margin:28px 0 8px}
+  a{color:#40D078}
+  .low{color:#40D078}.high{color:#F06020}.peak{color:#C070D0}
+  .muted{color:#aaa}
+</style>
+</head>
+<body>
+<h1>Magic Buckets Data Field</h1>
+<p class="muted">A data field for Hammerhead Karoo bike computers.</p>
+<p>It shows your Xert Magic Buckets for today in one field: your <span class="low">Low</span>, <span class="high">High</span> and <span class="peak">Peak</span> XSS targets, and how full each one is, filling as you ride.</p>
+
+<h2>How it works</h2>
+<ul>
+  <li>You sign in to Xert once by scanning a QR code on the Karoo and approving on your phone, on Xert's own page.</li>
+  <li>The field reads today's targets and what you've already done from Xert.</li>
+  <li>During a ride, Xert's own engine on the Karoo fills the buckets from your power.</li>
+</ul>
+
+<h2>Your data</h2>
+<p>Your Xert data stays on your Karoo. Nothing is sent to any other server, and the field never changes anything in your Xert account. Sign out on the Karoo, or disconnect the app in Xert, at any time.</p>
+
+<p class="muted">Not made by Xert or Hammerhead. Source: <a href="https://github.com/geeceeee/magic-buckets-karoo">github.com/geeceeee/magic-buckets-karoo</a></p>
+</body>
+</html>

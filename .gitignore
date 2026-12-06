@@ -1,0 +1,8 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+.DS_Store
+# Xert's native engine is licensed to this app only: never commit it.
+app/src/main/cpp/xert/

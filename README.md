@@ -1,5 +1,9 @@
 # Magic Buckets Data Field
 
+![Magic Buckets Data Field on a Karoo ride screen next to native Karoo fields, with the Magic Buckets field highlighted: Low, High and Peak buckets in blue, orange and purple](docs/images/readme-banner.jpg)
+
+<sub>Mockup of a Karoo 3 ride screen.</sub>
+
 A data field for Hammerhead Karoo bike computers that shows today's Xert
 Magic Buckets: Low, High and Peak XSS targets, and how full each one is,
 filling as you ride.

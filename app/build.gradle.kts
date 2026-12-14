@@ -17,7 +17,10 @@ android {
         // Xert's app ID for this partner app (public, not a secret). Set
         // xert.clientId in gradle.properties once Xert approves the app.
         val clientId = (project.findProperty("xert.clientId") as String?).orEmpty()
-        buildConfigField("String", "XERT_CLIENT_ID", "\"$clientId\"")
+        // Wrapped in String.valueOf so it isn't a compile-time constant: Kotlin
+        // copies constants into the code that uses them, and an incremental
+        // build would keep the old ID after it changes.
+        buildConfigField("String", "XERT_CLIENT_ID", "String.valueOf(\"$clientId\")")
     }
 
     buildFeatures {

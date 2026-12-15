@@ -21,6 +21,22 @@ android {
         // copies constants into the code that uses them, and an incremental
         // build would keep the old ID after it changes.
         buildConfigField("String", "XERT_CLIENT_ID", "String.valueOf(\"$clientId\")")
+
+        // The Karoo 3 is 64-bit ARM; 32-bit ARM for older Android devices.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    // Xert's engine library is licensed to this app and kept out of git
+    // (src/main/cpp/xert/). Build the bridge to it only when it's there:
+    // without it the app works the same, just without live fill.
+    if (file("src/main/cpp/xert/include/xert_engine.h").exists()) {
+        ndkVersion = "27.2.12479018"
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
     }
 
     buildFeatures {

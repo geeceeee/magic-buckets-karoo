@@ -144,7 +144,7 @@ class SetupActivity : Activity() {
         signOutButton.visibility = if (signedIn) View.VISIBLE else View.GONE
 
         val d = settings.day
-        val engine = XertEngine.unavailableReason(settings)
+        val engine = if (signedIn) XertEngine.selfCheck(settings) else null
         status.text = when {
             !XertClient.configured -> "This build has no Xert app ID yet. It's added once Xert approves Magic Buckets as a partner app."
             !signedIn && problem != null -> "Couldn't sign in: $problem.\n\n" + signInHelp(showQr)

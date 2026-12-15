@@ -73,8 +73,8 @@ object TargetsRepository {
         val now = System.currentTimeMillis()
         val lic = s.licence
         val due = lic == null || lic.expiresAt - now < 7 * DAY
-        // When Xert hasn't enabled the engine yet, only ask again once a day.
-        if (!due || (s.engineNotEnabled && now - s.licenceCheckedAt < DAY)) return
+        // When Xert hasn't enabled the engine yet, only ask again once an hour.
+        if (!due || (s.engineNotEnabled && now - s.licenceCheckedAt < HOUR)) return
         runCatching { client.fetchLicence() }.onSuccess { l ->
             s.licenceCheckedAt = now
             s.engineNotEnabled = l == null
@@ -85,5 +85,6 @@ object TargetsRepository {
         }
     }
 
-    private const val DAY = 24 * 60 * 60 * 1000L
+    private const val HOUR = 60 * 60 * 1000L
+    private const val DAY = 24 * HOUR
 }

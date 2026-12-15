@@ -179,6 +179,15 @@ class SetupActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
         })
+        // Opened from the Karoo's Extensions screen, people may expect the
+        // buckets here; they live in a data field on a ride page.
+        col.addView(TextView(this).apply {
+            text = "This is a data field. To see your buckets while riding, add it to a ride page: " +
+                "Profiles › choose a profile › edit a page › Add Field › Magic Buckets Data Field › Magic Buckets."
+            textSize = 14f
+            setTextColor(Color.rgb(0xB0, 0xB0, 0xB0))
+            setPadding(0, pad / 2, 0, 0)
+        })
         status = TextView(this).apply {
             textSize = 16f
             setTextColor(Color.WHITE)

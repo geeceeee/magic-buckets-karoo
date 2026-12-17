@@ -103,6 +103,9 @@ class BucketsDataType(
                         val note = when {
                             !st.forToday -> "OLD TARGETS"
                             live.recording && !live.live -> "NO LIVE FILL"
+                            // Xert set no targets today; say so, so empty buckets
+                            // don't look like targets that never arrived.
+                            day.daily.total <= 0.0 -> "REST DAY"
                             else -> null
                         }
                         push(BucketRenderer.render(w, h, state, dark, note), BucketRenderer.describe(state))

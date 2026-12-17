@@ -13,7 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-class MagicBucketsExtension : KarooExtension("magic-buckets", BuildConfigVersion.NAME) {
+class MagicBucketsExtension : KarooExtension("magic-buckets", BuildConfig.VERSION_NAME) {
     private lateinit var karoo: KarooSystemService
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -72,9 +72,4 @@ class MagicBucketsExtension : KarooExtension("magic-buckets", BuildConfigVersion
         const val CHECK_MS = 5 * 60 * 1000L
         const val RETRY_MS = 2 * 60 * 1000L
     }
-}
-
-/** Kept separate so the extension version matches versionName in one place. */
-object BuildConfigVersion {
-    const val NAME = "0.7.0"
 }

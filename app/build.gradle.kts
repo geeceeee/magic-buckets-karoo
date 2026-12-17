@@ -12,8 +12,8 @@ android {
         applicationId = "dev.magicbuckets"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.0.0"
+        versionCode = 12
+        versionName = "1.0.1"
         // Xert's app ID for this partner app (public, not a secret). Set
         // xert.clientId in gradle.properties once Xert approves the app.
         val clientId = (project.findProperty("xert.clientId") as String?).orEmpty()

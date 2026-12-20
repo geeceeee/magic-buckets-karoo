@@ -1,6 +1,6 @@
 # Magic Buckets Data Field
 
-![Magic Buckets Data Field on a Karoo ride screen next to native Karoo fields, with the Magic Buckets field highlighted: Low, High and Peak buckets in blue, orange and purple](docs/images/readme-banner.jpg)
+![Magic Buckets Data Field on a Karoo ride screen next to native Karoo fields, with the Magic Buckets field highlighted: Low, High and Peak buckets in dark blue, orange and purple](docs/images/readme-banner.jpg)
 
 <sub>Mockup of a Karoo 3 ride screen.</sub>
 

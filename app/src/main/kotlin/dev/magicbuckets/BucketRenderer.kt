@@ -23,7 +23,7 @@ data class BucketState(val low: Bucket, val high: Bucket, val peak: Bucket) {
 /**
  * Draws the Magic Buckets field into a bitmap, following the agreed mockup:
  * three rounded buckets (Low / High / Peak) that fill from the bottom in
- * blue, orange and purple, target on top, done at the bottom, and a tick in
+ * dark blue, orange and purple, target on top, done at the bottom, and a tick in
  * place of the label once a bucket's target is met.
  */
 object BucketRenderer {
@@ -45,15 +45,16 @@ object BucketRenderer {
         muted = Color.parseColor("#A8A8A8"),
     )
 
-    // Low in a blue like Xert's, matched to the Karoo palette; High in Karoo power
-    // Zone 5 orange; Peak in Zone 7 purple (sprint). Easier to tell apart than red.
+    // Only colours the Karoo itself uses: Low in the Karoo's dark blue (its
+    // page tab and route line, sampled from Hammerhead's product image, so
+    // approximate); High in power Zone 5 orange; Peak in Zone 7 purple (sprint).
     private val FILL = intArrayOf(
-        Color.parseColor("#51B1F6"),
+        Color.parseColor("#0C5293"),
         Color.parseColor("#F06020"),
         Color.parseColor("#9020A0"),
     )
     // Text colour once the fill has risen behind a line of text.
-    private val ON_FILL = intArrayOf(Color.BLACK, Color.WHITE, Color.WHITE)
+    private val ON_FILL = intArrayOf(Color.WHITE, Color.WHITE, Color.WHITE)
     private val LABELS = arrayOf("LOW", "HIGH", "PEAK")
 
     private val TICK_BG = Color.WHITE

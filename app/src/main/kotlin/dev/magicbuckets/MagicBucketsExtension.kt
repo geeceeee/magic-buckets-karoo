@@ -17,6 +17,13 @@ class MagicBucketsExtension : KarooExtension("magic-buckets", BuildConfig.VERSIO
     private lateinit var karoo: KarooSystemService
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    /**
+     * Fetch fresh targets even if the saved ones are recent: set when the
+     * extension starts (the Karoo was turned on) and when a ride starts, like
+     * Xert's EBC app, which fetches when opened and at ride start.
+     */
+    @Volatile private var forceFetch = true
+    private var forcedTries = 0
 
     override val types: List<DataTypeImpl> by lazy {
         listOf(BucketsDataType(extension) { wake.trySend(Unit) })
@@ -29,7 +36,11 @@ class MagicBucketsExtension : KarooExtension("magic-buckets", BuildConfig.VERSIO
         TargetsRepository.load(this)
         karoo = KarooSystemService(this)
         karoo.connect { connected -> if (connected) wake.trySend(Unit) }
-        LiveXss.start(this, karoo)
+        LiveXss.start(this, karoo) {
+            forceFetch = true
+            forcedTries = 0
+            wake.trySend(Unit)
+        }
         scope.launch { refreshLoop() }
     }
 
@@ -41,9 +52,9 @@ class MagicBucketsExtension : KarooExtension("magic-buckets", BuildConfig.VERSIO
     }
 
     /**
-     * Keeps today's targets fresh: fetches when they're from an earlier day or
-     * more than [REFRESH_MS] old, checks again every few minutes, and retries
-     * sooner after a failure. Well inside Xert's limit of 60 requests a minute.
+     * Keeps today's targets fresh: fetches when the Karoo starts and when a ride starts, when they're
+     * from an earlier day or more than [REFRESH_MS] old, checks again every few
+     * minutes, and retries sooner after a failure. Well inside Xert's limit of 60 requests a minute.
      */
     private suspend fun refreshLoop() {
         var retryAfter = CHECK_MS
@@ -56,20 +67,55 @@ class MagicBucketsExtension : KarooExtension("magic-buckets", BuildConfig.VERSIO
                 continue
             }
             val now = System.currentTimeMillis()
-            val age = now - TargetsRepository.lastFetchedAt(this)
-            // Also fetch if there's no signature yet (Xert's engine needs it).
             val haveSig = Settings(this).signature != null
-            if (st.forToday && st.day != null && haveSig && age < REFRESH_MS) continue
-            // After a failed try, don't try again on every page swipe: wait RETRY_MS.
-            if (now - TargetsRepository.lastAttemptAt < RETRY_MS) continue
-            if (TargetsRepository.refresh(this, karoo) != null) retryAfter = RETRY_MS
+            val fetch = shouldFetch(
+                forced = forceFetch,
+                forToday = st.forToday && st.day != null,
+                haveSignature = haveSig,
+                ageMs = now - TargetsRepository.lastFetchedAt(this),
+                sinceLastAttemptMs = now - TargetsRepository.lastAttemptAt,
+            )
+            if (!fetch) continue
+            val problem = TargetsRepository.refresh(this, karoo)
+            if (problem == null) {
+                forceFetch = false
+                forcedTries = 0
+            } else {
+                retryAfter = RETRY_MS
+                // Give a start-up or ride-start fetch a few tries, then fall back
+                // to the usual schedule rather than retrying all ride without internet.
+                if (forceFetch && ++forcedTries >= FORCED_TRIES) {
+                    forceFetch = false
+                    forcedTries = 0
+                }
+            }
             delay(1000)
         }
     }
 
-    private companion object {
+    companion object {
+        /**
+         * Whether to ask Xert for targets now: when the Karoo has just started
+         * or a ride has just started ([forced], so it begins with Xert's latest), when the saved targets are from an
+         * earlier day or over [REFRESH_MS] old, or when there's no signature yet
+         * (Xert's engine needs it). Never within [RETRY_MS] of the last try, so
+         * a failure isn't retried on every page swipe; a forced fetch then
+         * waits for the next check.
+         */
+        fun shouldFetch(
+            forced: Boolean,
+            forToday: Boolean,
+            haveSignature: Boolean,
+            ageMs: Long,
+            sinceLastAttemptMs: Long,
+        ): Boolean {
+            if (sinceLastAttemptMs < RETRY_MS) return false
+            return forced || !forToday || !haveSignature || ageMs >= REFRESH_MS
+        }
+
         const val REFRESH_MS = 30 * 60 * 1000L
-        const val CHECK_MS = 5 * 60 * 1000L
+        private const val CHECK_MS = 5 * 60 * 1000L
         const val RETRY_MS = 2 * 60 * 1000L
+        private const val FORCED_TRIES = 3
     }
 }

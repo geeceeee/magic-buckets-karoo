@@ -42,11 +42,14 @@ object LiveXss {
     private var lastSecond = 0L
     private var lastSavedAt = 0L
     private val consumers = mutableListOf<String>()
+    private var onRideStart: () -> Unit = {}
 
+    /** [onRideStart] runs when a new ride starts recording, so fresh targets can be fetched. */
     @Synchronized
-    fun start(context: Context, karoo: KarooSystemService) {
+    fun start(context: Context, karoo: KarooSystemService, onRideStart: () -> Unit = {}) {
         val s = Settings(context)
         settings = s
+        this.onRideStart = onRideStart
         carried = s.rideXss
         publish()
         consumers += karoo.addConsumer<RideState> { rs -> onRideState(rs) }
@@ -78,6 +81,7 @@ object LiveXss {
                     closeEngine()
                     carried = Xss()
                     s.rideXss = Xss()
+                    onRideStart()
                 }
                 recording = true
                 if (engine == null) engine = XertEngine.create(s)
@@ -120,7 +124,16 @@ object LiveXss {
     @Synchronized
     fun targetsArrived(day: DayTargets) {
         val s = settings ?: return
-        if (s.rideOpen || carried.total <= 0.0) return
+        if (s.rideOpen) {
+            // Xert can't have counted a ride that's still going, so whatever it
+            // says is completed now is the right starting point for this one.
+            // (The targets saved when the ride started may have been older,
+            // e.g. before Xert counted an earlier ride; keeping that lower
+            // figure would make this ride look counted as soon as it ended.)
+            s.completedAtRideStart = day.completed.total
+            return
+        }
+        if (carried.total <= 0.0) return
         val counted = day.completed.total > s.completedAtRideStart + 0.05
         val oldRide = s.rideDate != null && s.rideDate!!.isBefore(LocalDate.now())
         if (counted || oldRide) {

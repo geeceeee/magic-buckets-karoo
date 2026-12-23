@@ -14,9 +14,10 @@ class ShouldFetchTest {
         forced: Boolean = false,
         forToday: Boolean = true,
         haveSignature: Boolean = true,
+        fetchedThisRide: Boolean = false,
         ageMs: Long = 5 * minute,
         sinceLastAttemptMs: Long = 10 * minute,
-    ) = shouldFetch(forced, forToday, haveSignature, ageMs, sinceLastAttemptMs)
+    ) = shouldFetch(forced, forToday, haveSignature, fetchedThisRide, ageMs, sinceLastAttemptMs)
 
     @Test fun recentTargetsForTodayAreKept() = assertFalse(fetch())
 
@@ -25,6 +26,11 @@ class ShouldFetchTest {
     @Test fun newDayFetches() = assertTrue(fetch(forToday = false))
 
     @Test fun oldTargetsFetch() = assertTrue(fetch(ageMs = REFRESH_MS))
+
+    @Test fun oldTargetsWaitOnceFetchedThisRide() {
+        assertFalse(fetch(ageMs = 3 * REFRESH_MS, fetchedThisRide = true))
+        assertTrue(fetch(forToday = false, fetchedThisRide = true))
+    }
 
     @Test fun missingSignatureFetches() = assertTrue(fetch(haveSignature = false))
 

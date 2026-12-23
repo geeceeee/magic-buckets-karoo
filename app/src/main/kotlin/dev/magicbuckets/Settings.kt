@@ -2,6 +2,8 @@ package dev.magicbuckets
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 
 /** XSS split the way Xert's Magic Buckets are. */
@@ -23,7 +25,13 @@ data class Signature(
 }
 
 /** Today's Magic Buckets from Xert: the day's targets and what's already been done. */
-data class DayTargets(val daily: Xss, val completed: Xss, val remaining: Xss)
+data class DayTargets(
+    val daily: Xss,
+    val completed: Xss,
+    val remaining: Xss,
+    /** False when Xert didn't say what's completed, so [completed] is only a placeholder. */
+    val completedKnown: Boolean = true,
+)
 
 /** Xert's licence for its ride engine, which works offline until it expires. */
 data class EngineLicence(val licence: String, val expiresAt: Long)
@@ -41,20 +49,33 @@ class Settings(context: Context) {
     // ---- Xert sign-in ---------------------------------------------------------
 
     /** Lets the app get new access tokens without the rider signing in again. */
-    var refreshToken: String?
-        get() = prefs.getString(REFRESH, null)
-        set(v) = prefs.edit().putString(REFRESH, v).apply()
+    val refreshToken: String? get() = prefs.getString(REFRESH, null)
 
-    val signedIn: Boolean get() = !refreshToken.isNullOrBlank()
-
-    var accessToken: String?
-        get() = prefs.getString(ACCESS, null)
-        set(v) = prefs.edit().putString(ACCESS, v).apply()
+    val accessToken: String? get() = prefs.getString(ACCESS, null)
 
     /** When the access token stops working, epoch ms. */
-    var accessExpiresAt: Long
-        get() = prefs.getLong(ACCESS_EXPIRES, 0L)
-        set(v) = prefs.edit().putLong(ACCESS_EXPIRES, v).apply()
+    val accessExpiresAt: Long get() = prefs.getLong(ACCESS_EXPIRES, 0L)
+
+    /**
+     * How many times in a row Xert has refused to renew the sign-in. At
+     * [MAX_REFUSALS] the rider has to sign in again; targets, signature, licence
+     * and the current ride are all kept, so the field carries on until then.
+     */
+    var refusals: Int
+        get() = prefs.getInt(REFUSALS, 0)
+        set(v) = prefs.edit().putInt(REFUSALS, v).apply()
+
+    val signedIn: Boolean get() = !refreshToken.isNullOrBlank() && refusals < MAX_REFUSALS
+
+    /**
+     * Saves new tokens in one go, on disk before returning: Xert has already
+     * cancelled the old refresh token, so losing the new one means signing in again.
+     */
+    fun saveTokens(access: String, expiresAt: Long, refresh: String?) {
+        val e = prefs.edit().putString(ACCESS, access).putLong(ACCESS_EXPIRES, expiresAt).remove(REFUSALS)
+        if (refresh != null) e.putString(REFRESH, refresh)
+        e.commit()
+    }
 
     // ---- Targets ---------------------------------------------------------------
 
@@ -117,6 +138,14 @@ class Settings(context: Context) {
         get() = prefs.getLong(LIC_CHECKED, 0L)
         set(v) = prefs.edit().putLong(LIC_CHECKED, v).apply()
 
+    /** Whether there's nothing more to ask Xert about the engine for now: a working licence, or a clear no. */
+    val licenceSettled: Boolean
+        get() = engineNotEnabled || (licence?.let { it.expiresAt > System.currentTimeMillis() } ?: false)
+
+    /** Whether anything from Xert is saved, so the rider can delete it even after Xert ended the sign-in. */
+    val hasXertData: Boolean
+        get() = refreshToken != null || day != null || signature != null || licence != null
+
     // ---- Current ride ----------------------------------------------------------
 
     /** XSS so far in the current (or last) ride, so it survives the app restarting mid-ride. */
@@ -129,27 +158,62 @@ class Settings(context: Context) {
         get() = prefs.getBoolean(RIDE_OPEN, false)
         set(v) = prefs.edit().putBoolean(RIDE_OPEN, v).apply()
 
-    /** Xert's "completed" total when the last ride started; once it rises, that ride has been uploaded. */
-    var completedAtRideStart: Double
-        get() = prefs.getFloat(RIDE_BASE, 0f).toDouble()
-        set(v) = prefs.edit().putFloat(RIDE_BASE, v.toFloat()).apply()
+    /** Rides that have ended but that Xert hasn't counted yet. */
+    var finishedRides: List<FinishedRide>
+        get() {
+            val saved = prefs.getString(FINISHED, null)
+            if (saved == null) {
+                // Up to 1.0.2 only the last ride was kept, in [rideXss].
+                val last = rideXss
+                val date = rideDate
+                return if (rideOpen || date == null || last.total <= 0.0) emptyList() else listOf(FinishedRide(last, date))
+            }
+            return runCatching {
+                val a = JSONArray(saved)
+                (0 until a.length()).map { i ->
+                    val o = a.getJSONObject(i)
+                    FinishedRide(Xss(o.getDouble("low"), o.getDouble("high"), o.getDouble("peak")), LocalDate.parse(o.getString("date")))
+                }
+            }.getOrDefault(emptyList())
+        }
+        set(v) = prefs.edit().putString(FINISHED, json(v)).apply()
+
+    /** Closes the current ride and saves it among [finished] in one go, so it can't be counted twice or lost. */
+    fun endRide(finished: List<FinishedRide>) =
+        prefs.edit().putString(FINISHED, json(finished)).putBoolean(RIDE_OPEN, false).apply()
+
+    private fun json(rides: List<FinishedRide>) = JSONArray(
+        rides.map {
+            JSONObject().put("date", it.date.toString()).put("low", it.xss.low).put("high", it.xss.high).put("peak", it.xss.peak)
+        },
+    ).toString()
+
+    /** Xert's "completed" total when it last reported one; a rise since then means it has counted something. */
+    val completedSeen: Double get() = prefs.getFloat(RIDE_BASE, 0f).toDouble()
+
+    /** The day [completedSeen] is for. (Up to 1.0.2 it was set at the ride's start.) */
+    val completedSeenDate: LocalDate?
+        get() = prefs.getString(SEEN_DATE, null)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: rideDate
+
+    fun saveCompletedSeen(total: Double, date: LocalDate) =
+        prefs.edit().putFloat(RIDE_BASE, total.toFloat()).putString(SEEN_DATE, date.toString()).apply()
 
     /** Date the last ride started. */
     var rideDate: LocalDate?
         get() = prefs.getString(RIDE_DATE, null)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         set(v) = prefs.edit().putString(RIDE_DATE, v?.toString()).apply()
 
-    /** Forgets the Xert connection and everything fetched with it; keeps the current ride. */
+    /** Deletes everything saved, except the running totals of a ride that's still going. */
     fun signOut() {
-        val ride = rideXss
         val open = rideOpen
-        val base = completedAtRideStart
+        val ride = rideXss
         val date = rideDate
-        prefs.edit().clear().apply()
-        rideXss = ride
-        rideOpen = open
-        completedAtRideStart = base
-        rideDate = date
+        val e = prefs.edit().clear()
+        if (open) {
+            e.putBoolean(RIDE_OPEN, true).putString(RIDE_DATE, date?.toString())
+            putXss(e, RIDE, ride)
+        }
+        e.commit()
     }
 
     private fun xss(key: String): Xss? {
@@ -169,25 +233,30 @@ class Settings(context: Context) {
         e.remove("${key}_low").remove("${key}_high").remove("${key}_peak")
     }
 
-    private companion object {
-        const val REFRESH = "refresh_token"
-        const val ACCESS = "access_token"
-        const val ACCESS_EXPIRES = "access_expires_at"
-        const val D_DAILY = "daily"
-        const val D_DONE = "completed"
-        const val D_LEFT = "remaining"
-        const val T_DATE = "targets_date"
-        const val T_FETCHED = "targets_fetched_at"
-        const val SIG_TP = "sig_tp"
-        const val SIG_HIE = "sig_hie_kj"
-        const val SIG_PP = "sig_pp"
-        const val LIC = "engine_licence"
-        const val LIC_EXPIRES = "engine_licence_expires_at"
-        const val LIC_CHECKED = "engine_licence_checked_at"
-        const val ENGINE_OFF = "engine_not_enabled"
-        const val RIDE = "ride"
-        const val RIDE_OPEN = "ride_open"
-        const val RIDE_BASE = "ride_completed_base"
-        const val RIDE_DATE = "ride_date"
+    companion object {
+        const val MAX_REFUSALS = 2
+
+        private const val REFRESH = "refresh_token"
+        private const val ACCESS = "access_token"
+        private const val ACCESS_EXPIRES = "access_expires_at"
+        private const val REFUSALS = "sign_in_refusals"
+        private const val D_DAILY = "daily"
+        private const val D_DONE = "completed"
+        private const val D_LEFT = "remaining"
+        private const val T_DATE = "targets_date"
+        private const val T_FETCHED = "targets_fetched_at"
+        private const val SIG_TP = "sig_tp"
+        private const val SIG_HIE = "sig_hie_kj"
+        private const val SIG_PP = "sig_pp"
+        private const val LIC = "engine_licence"
+        private const val LIC_EXPIRES = "engine_licence_expires_at"
+        private const val LIC_CHECKED = "engine_licence_checked_at"
+        private const val ENGINE_OFF = "engine_not_enabled"
+        private const val RIDE = "ride"
+        private const val RIDE_OPEN = "ride_open"
+        private const val RIDE_BASE = "ride_completed_base"
+        private const val RIDE_DATE = "ride_date"
+        private const val SEEN_DATE = "completed_seen_date"
+        private const val FINISHED = "finished_rides"
     }
 }

@@ -5,9 +5,11 @@ import android.util.Base64
 import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.models.HttpResponseState
 import io.hammerhead.karooext.models.OnHttpResponse
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,30 +44,39 @@ class XertClient(
     // ---- Sign-in ---------------------------------------------------------------
 
     /** Swaps the one-time code from Xert's sign-in page for tokens. */
-    suspend fun exchangeCode(code: String, verifier: String) = tokenLock.withLock {
-        val res = request(
-            post(
-                "/oauth/token",
-                "grant_type" to "authorization_code",
-                "client_id" to CLIENT_ID,
-                "code" to code,
-                "redirect_uri" to REDIRECT_URI,
-                "code_verifier" to verifier,
-            ),
-        )
-        if (res.statusCode != 200) throw XertException(
-            if (res.statusCode == 400) "Xert didn't accept the sign-in, please try again" else httpProblem(res),
-        )
-        saveTokens(parse(res))
+    suspend fun exchangeCode(code: String, verifier: String) = withContext(NonCancellable) {
+        // The code only works once, so closing the screen mustn't drop the reply.
+        tokenLock.withLock {
+            val res = request(
+                post(
+                    "/oauth/token",
+                    "grant_type" to "authorization_code",
+                    "client_id" to CLIENT_ID,
+                    "code" to code,
+                    "redirect_uri" to REDIRECT_URI,
+                    "code_verifier" to verifier,
+                ),
+                TOKEN_TIMEOUT_MS,
+            )
+            if (res.statusCode != 200) throw XertException(
+                if (res.statusCode == 400) "Xert didn't accept the sign-in, please try again" else httpProblem(res),
+            )
+            saveTokens(parse(res))
+        }
     }
 
-    /** Tells Xert to forget this Karoo's sign-in, then forgets it here too. */
-    suspend fun signOut() {
-        val rt = settings.refreshToken
-        if (rt != null) runCatching {
-            request(post("/oauth/revoke", "client_id" to CLIENT_ID, "token" to rt, "token_type_hint" to "refresh_token"))
+    /**
+     * Tells Xert to forget this Karoo's sign-in, then forgets it here too. Waits
+     * for a renewal under way, which would otherwise save new tokens afterwards.
+     */
+    suspend fun signOut() = withContext(NonCancellable) {
+        tokenLock.withLock {
+            val rt = settings.refreshToken
+            if (rt != null) runCatching {
+                request(post("/oauth/revoke", "client_id" to CLIENT_ID, "token" to rt, "token_type_hint" to "refresh_token"))
+            }
+            settings.signOut()
         }
-        settings.signOut()
     }
 
     // ---- Data ------------------------------------------------------------------
@@ -105,25 +116,37 @@ class XertClient(
             return cached
         }
         val rt = settings.refreshToken ?: throw XertException("Not signed in to Xert", signedOut = true)
-        val res = request(post("/oauth/token", "grant_type" to "refresh_token", "refresh_token" to rt, "client_id" to CLIENT_ID))
-        when (res.statusCode) {
-            200 -> Unit
-            400, 401 -> {
-                // Revoked on Xert's site, or expired: the rider has to sign in again.
-                settings.signOut()
+        // Once Xert gets this request the old refresh token is dead, so nothing
+        // here (such as leaving the setup screen) may drop the reply.
+        withContext(NonCancellable) {
+            val res = request(
+                post("/oauth/token", "grant_type" to "refresh_token", "refresh_token" to rt, "client_id" to CLIENT_ID),
+                TOKEN_TIMEOUT_MS,
+            )
+            if (isRefusal(res.statusCode, res.body)) {
+                // Revoked on Xert's site, or a new token got lost on a poor
+                // connection. Only believe it the second time in a row, and keep
+                // everything but the sign-in so the field carries on.
+                settings.refusals += 1
+                if (settings.signedIn) throw XertException("Xert didn't accept the sign-in, trying again soon")
                 throw XertException("Xert signed this Karoo out. Open Magic Buckets to sign in again.", signedOut = true)
             }
-            else -> throw XertException(httpProblem(res))
+            if (res.statusCode != 200) throw XertException(
+                // A 400 or 401 that isn't Xert's own came from the connection.
+                if (res.statusCode == 400 || res.statusCode == 401) "No internet connection" else httpProblem(res),
+            )
+            saveTokens(parse(res))
         }
-        saveTokens(parse(res))
         settings.accessToken!!
     }
 
     private fun saveTokens(json: JSONObject) {
         val access = json.optString("access_token").takeIf { it.isNotEmpty() } ?: throw XertException("Xert sent no token")
-        settings.accessToken = access
-        settings.accessExpiresAt = System.currentTimeMillis() + json.optLong("expires_in", 3600L) * 1000L
-        json.optString("refresh_token").takeIf { it.isNotEmpty() }?.let { settings.refreshToken = it }
+        settings.saveTokens(
+            access = access,
+            expiresAt = System.currentTimeMillis() + json.optLong("expires_in", 3600L) * 1000L,
+            refresh = json.optString("refresh_token").takeIf { it.isNotEmpty() },
+        )
     }
 
     private class ForbiddenException : Exception()
@@ -142,7 +165,12 @@ class XertClient(
             )
             when (res.statusCode) {
                 200 -> return parse(res)
-                401 -> if (!retried) { retried = true; continue } else throw XertException("Xert didn't accept the sign-in")
+                401 -> when {
+                    // Not from Xert, so the sign-in is still good: don't renew it.
+                    !isRefusal(res.statusCode, res.body) -> throw XertException("No internet connection")
+                    !retried -> { retried = true; continue }
+                    else -> throw XertException("Xert didn't accept the sign-in")
+                }
                 403 -> if (path.contains("/sdk/")) throw ForbiddenException()
                        else throw XertException("Xert didn't allow this app to read your training")
                 429 -> throw XertException("Xert rate limit, retrying later")
@@ -171,9 +199,12 @@ class XertClient(
      * Every request is counted by [RateGuard] first; a 429 pauses all requests
      * for as long as Xert's Retry-After header asks.
      */
-    private suspend fun request(req: OnHttpResponse.MakeHttpRequest): HttpResponseState.Complete {
+    private suspend fun request(
+        req: OnHttpResponse.MakeHttpRequest,
+        timeoutMs: Long = 30_000L,
+    ): HttpResponseState.Complete {
         RateGuard.tryAcquire()?.let { wait -> throw XertException("Waiting ${wait}s before asking Xert again") }
-        val res = send(req)
+        val res = send(req, timeoutMs)
         if (res.statusCode == 429) {
             val retryAfter = res.headers.entries
                 .firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }
@@ -183,9 +214,9 @@ class XertClient(
         return res
     }
 
-    private suspend fun send(req: OnHttpResponse.MakeHttpRequest): HttpResponseState.Complete =
+    private suspend fun send(req: OnHttpResponse.MakeHttpRequest, timeoutMs: Long): HttpResponseState.Complete =
         try {
-            withTimeout(30_000) {
+            withTimeout(timeoutMs) {
                 suspendCancellableCoroutine { cont ->
                     var id = ""
                     id = karoo.addConsumer(
@@ -214,12 +245,25 @@ class XertClient(
         const val REDIRECT_URI = "https://geeceeee.github.io/magic-buckets-karoo/callback"
         const val SCOPES = "profile training:read"
         private const val MINUTE = 60_000L
+        /** Longer than the Karoo's own 60 s limit, so a slow reply with new tokens is never missed. */
+        private const val TOKEN_TIMEOUT_MS = 90_000L
         private const val DAY = 24 * 60 * MINUTE
 
         /** Only one token refresh at a time: Xert replaces the refresh token on every use. */
         private val tokenLock = Mutex()
 
         val configured: Boolean get() = CLIENT_ID.isNotBlank()
+
+        /**
+         * Whether Xert itself refused a sign-in: a 400 or 401 with OAuth's JSON
+         * error, e.g. {"error":"invalid_grant"}. The same codes without it come
+         * from something in between, such as the phone or a Wi-Fi login page.
+         */
+        fun isRefusal(statusCode: Int, body: ByteArray?): Boolean {
+            if (statusCode != 400 && statusCode != 401) return false
+            val json = runCatching { JSONObject(String(body ?: ByteArray(0))) }.getOrNull() ?: return false
+            return json.optString("error").isNotBlank()
+        }
 
         /**
          * Starts a sign-in. [replyTo] is where the callback page should send the
@@ -250,13 +294,12 @@ class XertClient(
         /**
          * Reads today from the Daily Summary (`days[]` with `today: true`). Accepts
          * v2 XSS objects ({low, high, peak}) and v1 ones ({xlss, xhss, xpss}).
-         * If there's no Daily Summary entry, falls back to training_info's
-         * remaining targets with nothing completed.
+         * If there's no Daily Summary entry for today, falls back to
+         * training_info's remaining targets with nothing completed.
          */
         fun parseDay(targets: JSONObject, info: JSONObject): DayTargets {
             val days = targets.optJSONArray("days") ?: JSONArray()
-            val today = (0 until days.length()).map { days.getJSONObject(it) }
-                .let { list -> list.firstOrNull { it.optBoolean("today") } ?: list.lastOrNull() }
+            val today = (0 until days.length()).mapNotNull { days.optJSONObject(it) }.firstOrNull { it.optBoolean("today") }
             if (today != null) {
                 val daily = xss(today.optJSONObject("daily"))
                 if (daily != null) {
@@ -271,7 +314,7 @@ class XertClient(
             }
             val left = xss(info.optJSONObject("target_xss")) ?: xss(info.optJSONObject("targetXSS"))
                 ?: throw XertException("Xert sent no targets")
-            return DayTargets(left, Xss(), left)
+            return DayTargets(left, Xss(), left, completedKnown = false)
         }
 
         private fun xss(o: JSONObject?): Xss? {

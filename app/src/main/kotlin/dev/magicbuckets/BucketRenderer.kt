@@ -14,7 +14,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Today's target and what has been done so far, for one bucket, in XSS. */
-data class Bucket(val target: Double, val done: Double)
+data class Bucket(val target: Double, val done: Double) {
+    /** How full to draw it, 0 to 1. With no target there's nothing left to do, so it's full, as in Xert's EBC app. */
+    val fill: Double get() = if (target > 0) (done / target).coerceIn(0.0, 1.0) else 1.0
+
+    /** Whether it gets a tick. A bucket with no target keeps its label, as in EBC. */
+    val complete: Boolean get() = target > 0 && done >= target
+}
 
 data class BucketState(val low: Bucket, val high: Bucket, val peak: Bucket) {
     val totalDone: Double get() = low.done + high.done + peak.done
@@ -168,9 +174,7 @@ object BucketRenderer {
             val b = buckets[i]
             val t = max(0.0, b.target)
             val d = max(0.0, b.done)
-            val complete = t > 0 && d >= t
-            val frac = if (t > 0) min(1.0, d / t).toFloat() else 0f
-            val fillH = frac * bh
+            val fillH = b.fill.toFloat() * bh
 
             val left = pad + i * (bw + gap)
             val rect = RectF(left, top, left + bw, top + bh)
@@ -204,7 +208,7 @@ object BucketRenderer {
             paint.color = lineColor(botCentre)
             drawCentred(canvas, paint, format(d), cx, top + botCentre)
 
-            if (complete) {
+            if (b.complete) {
                 drawTick(canvas, paint, cx, top + midCentre, tick)
             } else {
                 paint.typeface = labelFace
@@ -247,6 +251,6 @@ object BucketRenderer {
 
     fun describe(state: BucketState): String =
         listOf("Low" to state.low, "High" to state.high, "Peak" to state.peak).joinToString(", ") { (n, b) ->
-            "$n ${format(b.done)} of ${format(b.target)}" + if (b.target > 0 && b.done >= b.target) " done" else ""
+            "$n ${format(b.done)} of ${format(b.target)}" + if (b.complete) " done" else ""
         }
 }

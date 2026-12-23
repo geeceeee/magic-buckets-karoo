@@ -38,4 +38,12 @@ class ParseDayTest {
         assertEquals(Xss(40.0, 10.0, 2.5), d.daily)
         assertEquals(Xss(), d.completed)
     }
+
+    @Test fun anotherDaysEntryIsNeverUsedAsToday() {
+        val t = JSONObject("""{"days":[null,{"today":false,"daily":{"low":80,"high":8,"peak":2},"completed":{"low":70}}]}""")
+        val info = JSONObject("""{"target_xss":{"low":40,"high":10,"peak":2.5}}""")
+        val d = XertClient.parseDay(t, info)
+        assertEquals(Xss(40.0, 10.0, 2.5), d.daily)
+        assertEquals(false, d.completedKnown)
+    }
 }

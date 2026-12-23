@@ -43,8 +43,9 @@ Your Xert data stays on the Karoo. See the
   Wi-Fi. The Karoo swaps it for tokens with a secret that never leaves it.
 - **Targets.** `GET /oauth/v2/training/targets` (daily, completed, remaining)
   and `GET /oauth/v2/training_info` (fitness signature), scope `training:read`
-  and `profile`. Refreshed every 30 minutes at most; requests are capped well
-  under Xert's limits (`RateGuard`).
+  and `profile`. Fetched when the Karoo starts and when a ride starts, and every
+  30 minutes otherwise, but not again during a ride once that fetch has worked.
+  Requests are capped well under Xert's limits (`RateGuard`).
 - **Live fill.** Xert's native engine (`libxertengine.so`), which Xert
   provides to enabled partner apps, with an offline licence from
   `GET /oauth/v2/sdk/licence`. The library isn't in this repository; builds

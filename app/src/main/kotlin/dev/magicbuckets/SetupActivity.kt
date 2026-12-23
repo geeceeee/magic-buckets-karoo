@@ -14,11 +14,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import io.hammerhead.karooext.KarooSystemService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,12 +46,14 @@ class SetupActivity : Activity() {
     private lateinit var signOutButton: Button
     private var job: Job? = null
     private var server: PhoneSignInServer? = null
+    /** A server that has done its job but is still sending the phone its last page. */
+    private var closing: PhoneSignInServer? = null
     private var pending: PkceRequest? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
-        karoo = KarooSystemService(this)
+        karoo = KarooSystemService(applicationContext) // can outlive this screen, see onDestroy
         karoo.connect()
         buildUi()
         render()
@@ -68,8 +74,11 @@ class SetupActivity : Activity() {
 
     override fun onDestroy() {
         stopPhoneSignIn()
+        // A sign-in renewal under way finishes first: it needs the connection for Xert's reply.
+        // Waits for everything started here, including work a newer job replaced.
+        val work = scope.coroutineContext.job
         scope.cancel()
-        karoo.disconnect()
+        work.invokeOnCompletion { karoo.disconnect() }
         super.onDestroy()
     }
 
@@ -80,6 +89,8 @@ class SetupActivity : Activity() {
         if (settings.signedIn || server != null || !XertClient.configured) {
             render(); return
         }
+        closing?.stop()
+        closing = null
         val ip = PhoneSignInServer.wifiAddress()
         if (ip != null) {
             val s = PhoneSignInServer(ip, ::signInFromPhone) { settings.day }
@@ -98,27 +109,51 @@ class SetupActivity : Activity() {
     private fun stopPhoneSignIn() {
         server?.stop()
         server = null
+        closing?.stop()
+        closing = null
         pending = null
+    }
+
+    /** Ends a phone sign-in that worked, leaving a moment for the phone to get its "Signed in" page. */
+    private fun finishPhoneSignIn() {
+        val s = server ?: return
+        server = null
+        pending = null
+        closing = s
+        scope.launch {
+            delay(3000)
+            if (closing === s) { s.stop(); closing = null }
+        }
     }
 
     /** Called from the web server's thread when the phone brings back Xert's one-time code. */
     private suspend fun signInFromPhone(code: String, state: String): String? {
         val req = pending
         if (req == null || state != req.state) return "That sign-in has expired"
-        withContext(Dispatchers.Main) {
+        // Run as this screen's own work, so closing the screen waits for the tokens.
+        val signIn = scope.async {
             job?.cancel()
             status.text = "Signing in to Xert…"
+            val problem = withContext(Dispatchers.IO) {
+                try {
+                    XertClient(karoo, settings).exchangeCode(code, req.verifier)
+                    TargetsRepository.refresh(this@SetupActivity, karoo)
+                } catch (e: XertException) {
+                    e.message
+                } catch (e: CancellationException) {
+                    // The screen closed; let the field know if the sign-in still worked.
+                    TargetsRepository.load(this@SetupActivity)
+                    throw e
+                }
+            }
+            if (settings.signedIn) finishPhoneSignIn()
+            render(if (settings.signedIn) problem else problem ?: "Sign-in failed")
+            problem
         }
         val problem = try {
-            XertClient(karoo, settings).exchangeCode(code, req.verifier)
-            TargetsRepository.load(this)
-            TargetsRepository.refresh(this, karoo)
-        } catch (e: XertException) {
-            e.message
-        }
-        withContext(Dispatchers.Main) {
-            if (settings.signedIn) stopPhoneSignIn()
-            render(if (settings.signedIn) problem else problem ?: "Sign-in failed")
+            signIn.await()
+        } catch (e: CancellationException) {
+            "The sign-in screen on your Karoo was closed"
         }
         // Signed in but targets failed still counts as signed in.
         return if (settings.signedIn) null else problem
@@ -141,13 +176,14 @@ class SetupActivity : Activity() {
         val showQr = !signedIn && server != null
         qrImage.visibility = if (showQr) View.VISIBLE else View.GONE
         qrHint.visibility = qrImage.visibility
-        signOutButton.visibility = if (signedIn) View.VISIBLE else View.GONE
+        signOutButton.visibility = if (signedIn || settings.hasXertData) View.VISIBLE else View.GONE
 
         val d = settings.day
         val engine = if (signedIn) XertEngine.selfCheck(settings) else null
         status.text = when {
             !XertClient.configured -> "This build has no Xert app ID yet. It's added once Xert approves Magic Buckets as a partner app."
             !signedIn && problem != null -> "Couldn't sign in: $problem.\n\n" + signInHelp(showQr)
+            !signedIn && d != null -> "Xert needs you to sign in again. Until then, your buckets use the last targets saved.\n\n" + signInHelp(showQr)
             !signedIn -> "Not signed in to Xert.\n\n" + signInHelp(showQr)
             problem != null && d != null -> "Signed in, but couldn't update: $problem.\n\nLast targets:\n${lines(d)}"
             problem != null -> "Signed in, but couldn't get targets: $problem."
@@ -218,9 +254,10 @@ class SetupActivity : Activity() {
             text = "Sign out of Xert"
             setOnClickListener {
                 job?.cancel()
+                stopPhoneSignIn()
+                status.text = "Signing out of Xert…"
                 job = scope.launch {
-                    withContext(Dispatchers.IO) { XertClient(karoo, settings).signOut() }
-                    TargetsRepository.load(this@SetupActivity)
+                    withContext(Dispatchers.IO) { TargetsRepository.signOut(this@SetupActivity, karoo) }
                     startPhoneSignIn()
                 }
             }

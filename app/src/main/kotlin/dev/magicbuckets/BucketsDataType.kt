@@ -39,7 +39,7 @@ class BucketsDataType(
         val job = CoroutineScope(Dispatchers.IO).launch {
             LiveXss.state.collect { live ->
                 emitter.onNext(
-                    StreamState.Streaming(DataPoint(dataTypeId, values = mapOf(DataType.Field.SINGLE to live.xss.total))),
+                    StreamState.Streaming(DataPoint(dataTypeId, values = mapOf(DataType.Field.SINGLE to live.ride.total))),
                 )
                 delay(1000)
             }
@@ -80,7 +80,9 @@ class BucketsDataType(
                         BucketRenderer.renderMessage(w, h, "Waiting for Xert to approve this app", dark),
                         "Waiting for Xert approval",
                     )
-                    !st.signedIn -> push(
+                    // Mid-ride, or with today's targets saved, keep showing and
+                    // filling them: signing in needs Wi-Fi.
+                    !st.signedIn && (day == null || !(live.rideOpen || st.forToday)) -> push(
                         BucketRenderer.renderMessage(w, h, "Open Magic Buckets on the Karoo to sign in to Xert", dark),
                         "Not signed in to Xert",
                     )
@@ -101,10 +103,11 @@ class BucketsDataType(
                             Bucket(day.daily.peak, done.peak + d.peak),
                         )
                         val note = when {
+                            !st.signedIn -> if (st.forToday) "SIGN IN" else "SIGN IN · OLD"
                             !st.forToday -> "OLD TARGETS"
                             live.recording && !live.live -> "NO LIVE FILL"
-                            // Xert set no targets today; say so, so empty buckets
-                            // don't look like targets that never arrived.
+                            // Xert set no targets today; say so, so three
+                            // full buckets don't look like a finished day.
                             day.daily.total <= 0.0 -> "REST DAY"
                             else -> null
                         }
